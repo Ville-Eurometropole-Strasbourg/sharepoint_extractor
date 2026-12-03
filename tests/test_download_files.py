@@ -183,6 +183,126 @@ class DiscoverAllDownloadableFilesTest(unittest.TestCase):
 
         self.assertEqual([t["name"] for t in tasks], ["b.docx"])
 
+    def test_the_server_modified_time_is_read_from_the_metadata(self):
+        self.extracted_site("team", "https://sp/team", "/team/Documents/b.docx")
+        meta_path = os.path.join(
+            self.extraction_dir,
+            "intranet",
+            "team",
+            "documents",
+            "Documents",
+            "b.docx.meta.json",
+        )
+        with open(meta_path) as f:
+            meta = json.load(f)
+        meta["Modified"] = "2024-05-02T08:15:00Z"
+        with open(meta_path, "w") as f:
+            json.dump(meta, f)
+
+        tasks = df.discover_all_downloadable_files(self.extraction_dir, self.logger)
+
+        self.assertEqual([t["server_modified"] for t in tasks], [1714637700.0])
+
+
+class DownloadAgainWhenChangedTest(unittest.TestCase):
+    """
+    A file already on disk is downloaded again only when the server's
+    Modified is later than its copy, and the old copy is kept until the new
+    one is complete.
+    """
+
+    CHANGED_AT = "2024-05-02T08:15:00Z"
+    CHANGED_AT_TS = 1714637700.0
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.lib_dir = tmp.name
+        self.local_path = os.path.join(self.lib_dir, "report.docx")
+        self.logger = mock.Mock()
+        self.ctx = mock.MagicMock()
+        self.file_download = (
+            self.ctx.web.get_file_by_server_relative_url.return_value.download
+        )
+        self.file_download.side_effect = _fake_download
+
+    def existing_copy(self, mtime):
+        with open(self.local_path, "wb") as f:
+            f.write(b"old")
+        os.utime(self.local_path, (mtime, mtime))
+
+    def download(self, modified):
+        with mock.patch.object(df, "_get_thread_context", return_value=self.ctx):
+            return df._download_one_file(
+                "https://sp/sites/team",
+                "user",
+                "password",
+                None,
+                "Documents",
+                self.lib_dir,
+                "report.docx",
+                "/sites/team/Documents/report.docx",
+                1,
+                self.logger,
+                by_url=True,
+                server_modified=df._parse_server_time(modified),
+            )
+
+    def content(self):
+        with open(self.local_path, "rb") as f:
+            return f.read()
+
+    def test_a_new_file_gets_the_server_modified_time(self):
+        result = self.download(self.CHANGED_AT)
+
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(os.path.getmtime(self.local_path), self.CHANGED_AT_TS)
+
+    def test_a_file_changed_since_its_download_is_downloaded_again(self):
+        self.existing_copy(self.CHANGED_AT_TS - 3600)
+
+        result = self.download(self.CHANGED_AT)
+
+        self.assertEqual(result["status"], "updated")
+        self.assertEqual(self.content(), CONTENT)
+        self.assertEqual(os.path.getmtime(self.local_path), self.CHANGED_AT_TS)
+
+    def test_an_unchanged_file_is_skipped(self):
+        self.existing_copy(self.CHANGED_AT_TS)
+
+        result = self.download(self.CHANGED_AT)
+
+        self.assertEqual(result["status"], "skipped")
+        self.assertEqual(self.content(), b"old")
+        self.file_download.assert_not_called()
+
+    def test_a_file_downloaded_before_mtimes_were_set_is_skipped_if_unchanged(self):
+        # Its mtime is when it was written, after the server's last change.
+        self.existing_copy(self.CHANGED_AT_TS + 86400)
+
+        self.assertEqual(self.download(self.CHANGED_AT)["status"], "skipped")
+
+    def test_a_file_without_modified_in_its_metadata_is_skipped(self):
+        self.existing_copy(self.CHANGED_AT_TS - 3600)
+
+        self.assertEqual(self.download(None)["status"], "skipped")
+        self.file_download.assert_not_called()
+
+    def test_the_old_copy_is_kept_when_downloading_again_fails(self):
+        self.existing_copy(self.CHANGED_AT_TS - 3600)
+        self.file_download.side_effect = RuntimeError("503")
+
+        result = self.download(self.CHANGED_AT)
+
+        self.assertEqual(result["status"], "error")
+        self.assertEqual(self.content(), b"old")
+        self.assertEqual(os.listdir(self.lib_dir), ["report.docx"])
+
+    def test_a_date_without_time_zone_is_read_as_utc(self):
+        self.assertEqual(
+            df._parse_server_time("2024-05-02T08:15:00"), self.CHANGED_AT_TS
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -28,9 +28,10 @@ from site_urls import absolute_url, get_root_name, root_path
 from persistent_session import enable_persistent_session
 
 GENERIC_LIST_FORMAT = 4
-# .state.json format of libraries. 2 adds the folders' .meta.json: older
-# states are re-extracted once.
-LIBRARY_FORMAT = 2
+# .state.json format of libraries. 2 adds the folders' .meta.json, 3 the
+# files' Modified (download_files.py re-downloads a file changed since):
+# older states are re-extracted once.
+LIBRARY_FORMAT = 3
 PERSON_TYPES = {"User", "UserMulti"}
 PERSON_EXCLUDED = {"AppAuthor", "AppEditor", "MyAuthor", "MyEditor"}
 
@@ -104,6 +105,7 @@ def reads_permissions(props):
 # OData__UIVersionString = _UIVersionString (current version label). Anything
 # above "1.0", or "1.0" in a library with minor versions, may have a /versions
 # history. ContentTypeId tells a document set (0x0120D520...) from a folder.
+# Modified (UTC) tells download_files.py whether its copy is out of date.
 ITEM_SELECT_FIELDS_BASE = [
     "FileLeafRef",
     "FileRef",
@@ -113,6 +115,7 @@ ITEM_SELECT_FIELDS_BASE = [
     "FileSizeDisplay",
     "OData__UIVersionString",
     "ContentTypeId",
+    "Modified",
 ]
 
 MANY_CUSTOM_COLUMNS_WARNING_THRESHOLD = 40
