@@ -28,6 +28,7 @@ from office365.runtime.http.request_options import RequestOptions
 from sharepoint_client import get_config, build_context
 from site_urls import get_root_name
 from persistent_session import enable_persistent_session
+from run_recap import RunRecap
 
 
 def _history_path(versions_path, label):
@@ -127,6 +128,7 @@ def main():
         level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s"
     )
     logger = logging.getLogger("download_versions")
+    recap = RunRecap(logger)
 
     if len(sys.argv) != 2:
         print("Usage: python download_versions.py <site_slug>")
@@ -149,6 +151,7 @@ def main():
         site_dir, username, password, ca_bundle_path, logger
     )
     logger.info(f"Done for '{sys.argv[1]}': {counts}")
+    recap.log({"past versions downloaded": counts["downloaded"]}, counts["bytes"])
     if counts["errors"]:
         sys.exit(1)
 

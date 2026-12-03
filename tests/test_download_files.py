@@ -304,5 +304,22 @@ class DownloadAgainWhenChangedTest(unittest.TestCase):
         )
 
 
+class LogCountsTest(unittest.TestCase):
+    """The recap counts the files this run wrote, not those already there."""
+
+    def test_only_downloaded_files_count_in_the_recap(self):
+        results = [
+            {"status": "ok", "size_bytes": 100},
+            {"status": "updated", "size_bytes": 50},
+            {"status": "skipped", "size_bytes": 1000},
+            {"status": "error", "error": "503"},
+        ]
+        recap = mock.Mock()
+
+        df._log_counts(results, mock.Mock(), recap)
+
+        recap.log.assert_called_once_with({"files downloaded": 2}, size_bytes=150)
+
+
 if __name__ == "__main__":
     unittest.main()

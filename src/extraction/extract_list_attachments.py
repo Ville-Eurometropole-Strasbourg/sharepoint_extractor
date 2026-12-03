@@ -18,6 +18,7 @@ import sys
 
 from extract_metadata import LIST_FILTER_FIELDS, list_skip_reason
 from persistent_session import enable_persistent_session
+from run_recap import RunRecap
 from sharepoint_client import build_context, get_config
 from site_urls import get_root_name
 
@@ -162,6 +163,7 @@ def main():
         level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s"
     )
     logger = logging.getLogger("extract_list_attachments")
+    recap = RunRecap(logger)
 
     if len(sys.argv) != 2:
         print(__doc__)
@@ -203,6 +205,7 @@ def main():
                 totals[k] = totals.get(k, 0) + v
 
     logger.info(f"Done: {len(slugs)} site(s), {len(failed)} failed, totals: {totals}")
+    recap.log({"sites": len(slugs), "attachments": totals.get("attachments", 0)})
     if failed:
         sys.exit(1)
 

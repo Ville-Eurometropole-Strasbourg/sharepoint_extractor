@@ -27,6 +27,7 @@ from urllib.parse import urlparse
 from sharepoint_client import get_config, build_context
 from site_urls import absolute_url, get_root_name
 from persistent_session import enable_persistent_session
+from run_recap import RunRecap
 from extract_metadata import relative_path_in_library, site_slug
 
 ITEM_SELECT_FIELDS = [
@@ -433,6 +434,7 @@ def _run_scoped_mode(
     logger,
     root_filter,
     site_filter=None,
+    recap=None,
 ):
     """
     --all / --site: download every extracted file of the active root in
@@ -513,19 +515,28 @@ def _run_scoped_mode(
     with open(summary_path, "w", encoding="utf-8") as f:
         json.dump(results, f, ensure_ascii=False, indent=2)
 
-    _log_counts(results, logger)
+    _log_counts(results, logger, recap)
     logger.info(f"Summary written to {summary_path}")
 
 
-def _log_counts(results, logger):
+def _log_counts(results, logger, recap=None):
+    """Log the status counts, then the recap of what this run downloaded."""
     counts = {"ok": 0, "updated": 0, "skipped": 0, "error": 0}
+    downloaded_bytes = 0
     for r in results:
         counts[r["status"]] += 1
+        if r["status"] in ("ok", "updated"):
+            downloaded_bytes += r["size_bytes"]
     logger.info(
         f"Done: {counts['ok']} downloaded, {counts['updated']} downloaded again "
         f"(changed on the server), {counts['skipped']} already present (skipped), "
         f"{counts['error']} failed, out of {len(results)}."
     )
+    if recap is not None:
+        recap.log(
+            {"files downloaded": counts["ok"] + counts["updated"]},
+            size_bytes=downloaded_bytes,
+        )
 
 
 def main():
@@ -538,6 +549,7 @@ def main():
         level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s"
     )
     logger = logging.getLogger("download_files")
+    recap = RunRecap(logger)
 
     args = sys.argv[1:]
 
@@ -585,6 +597,7 @@ def main():
             logger,
             root_filter=root_name,
             site_filter=site_filter,
+            recap=recap,
         )
         return
 
@@ -624,6 +637,7 @@ def main():
             ca_bundle_path,
             logger,
             root_filter=root_name,
+            recap=recap,
         )
         return
 
@@ -699,7 +713,7 @@ def main():
     with open(summary_path, "w", encoding="utf-8") as f:
         json.dump(results, f, ensure_ascii=False, indent=2)
 
-    _log_counts(results, logger)
+    _log_counts(results, logger, recap)
     logger.info(f"Summary written to {summary_path}")
 
 

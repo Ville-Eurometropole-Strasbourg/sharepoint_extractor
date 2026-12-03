@@ -24,6 +24,7 @@ from datetime import datetime, timezone
 from sharepoint_client import get_config, build_context
 from site_urls import get_root_name
 from persistent_session import enable_persistent_session
+from run_recap import RunRecap
 
 # First unpublished draft: never has a history.
 NO_HISTORY_LABELS = ("0.1",)
@@ -261,6 +262,7 @@ def main():
         level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s"
     )
     logger = logging.getLogger("extract_versions")
+    recap = RunRecap(logger)
 
     if len(sys.argv) < 2:
         print("Usage: python extract_versions.py <site_slug> | --all")
@@ -298,6 +300,9 @@ def main():
             sys.exit(1)
 
     summaries = {}
+    # Files whose history was read, first pass and retry: a retry
+    # replaces the site's counts.
+    queried = 0
     for i, slug in enumerate(slugs, start=1):
         logger.info(f"=== [{i}/{len(slugs)}] {slug} ===")
         try:
@@ -308,6 +313,7 @@ def main():
             logger.error(f"  Site-level failure for '{slug}': {e}")
             counts = {"error": str(e)}
         logger.info(f"Done for '{slug}': {counts}")
+        queried += counts.get("queried", 0)
         summaries[slug] = counts
         write_versions_summary(root_dir, {slug: counts}, logger)
 
@@ -328,6 +334,7 @@ def main():
                 logger.error(f"  Site-level failure for '{slug}': {e}")
                 counts = {"error": str(e)}
             logger.info(f"Retry done for '{slug}': {counts}")
+            queried += counts.get("queried", 0)
             summaries[slug] = counts
             write_versions_summary(root_dir, {slug: counts}, logger)
 
@@ -337,6 +344,7 @@ def main():
         logger.warning(
             f"{len(with_file_errors)} site(s) with per-file errors left: {with_file_errors}"
         )
+    recap.log({"sites": len(slugs), "file histories read": queried})
     failed = [s for s, c in summaries.items() if "error" in c]
     if failed:
         logger.warning(f"{len(failed)} site(s) failed entirely: {failed}")

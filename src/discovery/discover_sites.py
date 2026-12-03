@@ -20,6 +20,7 @@ from xml.sax.saxutils import escape
 from requests_ntlm import HttpNtlmAuth
 
 from persistent_session import enable_persistent_session, get_shared_session
+from run_recap import RunRecap
 from sharepoint_client import get_config, build_context
 from site_urls import get_root_name, root_path, server_relative_path, site_origin
 
@@ -282,6 +283,7 @@ def main():
         format="%(asctime)s [%(levelname)s] %(message)s",
     )
     logger = logging.getLogger("discover_sites")
+    recap = RunRecap(logger)
 
     root_name = get_root_name()
     enable_persistent_session()
@@ -316,6 +318,7 @@ def main():
         f"{collections} collection(s), {len(errors)} error(s)."
     )
     logger.info(f"Output written to {output_dir}/")
+    recap.log({"sites": len(flat_index)})
 
 
 if __name__ == "__main__":

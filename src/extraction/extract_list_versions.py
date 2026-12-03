@@ -29,6 +29,7 @@ from datetime import datetime, timezone
 from extract_metadata import LIST_FILTER_FIELDS, list_skip_reason
 from extract_versions import needs_history
 from persistent_session import enable_persistent_session
+from run_recap import RunRecap
 from sharepoint_client import build_context, get_config
 from site_urls import get_root_name
 
@@ -255,6 +256,7 @@ def main():
         level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s"
     )
     logger = logging.getLogger("extract_list_versions")
+    recap = RunRecap(logger)
 
     args = sys.argv[1:]
     dry_run = "--dry-run" in args
@@ -312,6 +314,13 @@ def main():
     logger.info(
         f"Done{' (dry run)' if dry_run else ''}: {len(slugs)} site(s), "
         f"{len(failed)} failed, totals: {totals}"
+    )
+    recap.log(
+        {
+            "sites": len(slugs),
+            "item histories read": totals.get("items_queried", 0),
+            "versions": totals.get("versions", 0),
+        }
     )
     if failed:
         sys.exit(1)
