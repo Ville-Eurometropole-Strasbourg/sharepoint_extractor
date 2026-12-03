@@ -26,6 +26,7 @@ import subprocess
 from sharepoint_client import get_config, build_context
 from site_urls import absolute_url, get_root_name, root_path
 from persistent_session import enable_persistent_session
+from run_recap import RunRecap
 
 GENERIC_LIST_FORMAT = 4
 # .state.json format of libraries. 2 adds the folders' .meta.json, 3 the
@@ -1097,6 +1098,18 @@ def build_sites_from_discovery(discovered_sites, site_base_url):
     return assign_unique_slugs(sites, site_base_url)
 
 
+def extracted_counts(summaries):
+    """Files, folders and list items read in this run, from extract_site() summaries."""
+    counts = {"files": 0, "folders": 0, "list items": 0}
+    for summary in summaries:
+        for result in summary.get("document_libraries", {}).values():
+            counts["files"] += result.get("files", 0)
+            counts["folders"] += result.get("folders", 0)
+        for result in summary.get("generic_lists", {}).values():
+            counts["list items"] += result.get("items", 0)
+    return counts
+
+
 def main():
     enable_persistent_session()
 
@@ -1106,6 +1119,7 @@ def main():
         level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s"
     )
     logger = logging.getLogger("extract_metadata")
+    recap = RunRecap(logger)
 
     root_name = get_root_name()
     base_output_dir = os.path.join(
@@ -1147,6 +1161,7 @@ def main():
             base_output_dir,
             logger,
         )
+        recap.log({"sites": len(successful_sites)})
         return
 
     if args[0] == "--all-from-discovery":
@@ -1213,6 +1228,9 @@ def main():
                 "consolidate_errors.py exited with an error; error consolidation "
                 "was not completed, but the --all-from-discovery run itself is otherwise done."
             )
+        recap.log(
+            {"sites": len(sites_to_process), **extracted_counts(all_summaries.values())}
+        )
         return
 
     url_suffix = args[0]
@@ -1274,6 +1292,7 @@ def main():
         json.dump(summaries_to_write, f, ensure_ascii=False, indent=2, default=str)
 
     logger.info(f"Done. Summary written to {summary_path}")
+    recap.log(extracted_counts([summary]))
 
 
 if __name__ == "__main__":

@@ -395,5 +395,25 @@ class LibraryStateFormatTest(unittest.TestCase):
         )
 
 
+class ExtractedCountsTest(unittest.TestCase):
+    def test_files_folders_and_list_items_of_every_site(self):
+        summaries = [
+            {
+                "document_libraries": {
+                    "Documents": {"files": 3, "folders": 1},
+                    "Broken": {"files": 0, "folders": 0, "error": "500"},
+                },
+                "generic_lists": {"Tasks": {"items": 7}},
+            },
+            {"error": "site not reached"},
+            {"document_libraries": {"Images": {"files": 2, "folders": 0}}},
+        ]
+
+        self.assertEqual(
+            em.extracted_counts(summaries),
+            {"files": 5, "folders": 1, "list items": 7},
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

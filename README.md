@@ -113,6 +113,7 @@ Commands run in the container, from the project root: `docker compose run --rm s
 - Permissions are read for every list but the hidden ones the metadata extraction skips: system lists such as `SitePages` or `Style Library` are kept, as only their content is skipped. Folders, files and items are scanned for their own permissions: one paged read per non-empty list, then one role assignment read per item found. SharePoint group members are read once per site. Anything that could not be read is listed in `items_scan_errors`.
 - `download_files.py` also works per site (`--site <site>`) or per library (`<site path> <library title>`), with `--workers N` (default 6) and `--limit N`.
 - A file already downloaded is skipped, unless its `Modified` in the `.meta.json` is later than the local copy's modification date: it is then downloaded again (`updated` in the summary), and the old copy stays until the new one is complete. Re-run step 2 before step 6 to pick up changes. Its size is not compared: SharePoint writes the document properties into some files (old Office formats, `.msg`) as they are downloaded, so they rarely match `FileSizeDisplay`. List attachments are only downloaded once.
+- Each step ends with a `Recap:` line: its duration, what it read or downloaded in this run (skipped items not counted) with a rate per minute, and for downloads the volume with a rate per second.
 - Do not run two scripts on the same root at the same time.
 
 ## Output
