@@ -56,7 +56,7 @@ All settings are environment variables, read from `.env` by Docker Compose.
 | Variable | Required | Description |
 |---|---|---|
 | `SPX_SITE_URL` | yes | URL of the site collection to extract (the *root*). Host-named (`https://intranet.example.org`) or path-based (`https://sp.example.org/sites/hr`). |
-| `SPX_ROOT_NAME` | yes | Name you give that root: letters, digits, `-` and `_`. Used for the output folder and file names. |
+| `SPX_ROOT_NAME` | yes | Short label you choose for that root, e.g. `hr`. Not read from SharePoint. Letters, digits, `-` and `_` only. It is the `<root>` in output paths (see [Root name](#root-name)). |
 | `SPX_USERNAME` | yes | NTLM account, e.g. `DOMAIN\user`. |
 | `SPX_PASSWORD` | yes | Its password. |
 | `SPX_CA_BUNDLE` | no | Path of a PEM CA bundle, as seen from the container (e.g. `/app/certs/ca_bundle.pem`). Empty: certifi's public CA list. |
@@ -65,6 +65,18 @@ All settings are environment variables, read from `.env` by Docker Compose.
 | `SPX_INSPECT_LIST` | no | List whose fields `inspect_path.py` also prints. |
 | `SPX_DOCKER_SUBNET` | no | Subnet of the extractor's Docker network, default `10.200.0.0/24` (see [Docker network](#docker-network)). |
 | `SPX_MONITOR_DB` | no | SQLite file for the HTTP call log, default `<SPX_OUTPUT_DIR>/monitoring.sqlite3`. |
+
+### Root name
+
+`SPX_ROOT_NAME` is a label of your own, not a SharePoint title or URL segment. The extractor uses it only to name what it writes, so you can tell several roots apart in the same output folder:
+
+| `SPX_SITE_URL` | `SPX_ROOT_NAME` | Written to |
+|---|---|---|
+| `https://intranet.example.org` | `intranet` | `discovery_output/sites_index_intranet.json`, `discovery_output/extraction/intranet/` |
+| `https://sp.example.org/sites/hr` | `hr` | `discovery_output/sites_index_hr.json`, `discovery_output/extraction/hr/` |
+
+- Give each root its own name. Two roots under the same name overwrite each other's discovery index and mix their extractions.
+- Keep the same name for a root from one run to the next. The extraction and download steps find the sites through `sites_index_<root>.json` and resume from the files under `extraction/<root>/`: with a new name, they no longer find the previous work and start from scratch in a new folder.
 
 One root is one `SPX_SITE_URL` + `SPX_ROOT_NAME` pair, and every script works on that root only. To process another one without editing `.env`, override both:
 
