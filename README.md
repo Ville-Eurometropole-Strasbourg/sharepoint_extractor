@@ -112,9 +112,57 @@ Commands run in the container, from the project root: `docker compose run --rm s
 - `extract_metadata.py --permissions-all` (menu: Permissions catch-up) extracts the permissions of every site already extracted without error whose `permissions.json` is missing or predates the current format (`format` 2, which adds folder, file and item permissions). Up-to-date files are skipped.
 - Permissions are read for every list but the hidden ones the metadata extraction skips: system lists such as `SitePages` or `Style Library` are kept, as only their content is skipped. Folders, files and items are scanned for their own permissions: one paged read per non-empty list, then one role assignment read per item found. SharePoint group members are read once per site. Anything that could not be read is listed in `items_scan_errors`.
 - `download_files.py` also works per site (`--site <site>`) or per library (`<site path> <library title>`), with `--workers N` (default 6) and `--limit N`.
-- A file already downloaded is skipped, unless its `Modified` in the `.meta.json` is later than the local copy's modification date: it is then downloaded again (`updated` in the summary), and the old copy stays until the new one is complete. Re-run step 2 before step 6 to pick up changes. Its size is not compared: SharePoint writes the document properties into some files (old Office formats, `.msg`) as they are downloaded, so they rarely match `FileSizeDisplay`. List attachments are only downloaded once.
+- A file already downloaded is skipped, unless its `Modified` in the `.meta.json` is later than the local copy's modification date: it is then downloaded again (`updated` in the summary), and the old copy stays until the new one is complete. Re-run step 2 before step 7 to pick up changes. Its size is not compared: SharePoint writes the document properties into some files (old Office formats, `.msg`) as they are downloaded, so they rarely match `FileSizeDisplay`. List attachments are only downloaded once.
 - Each step ends with a `Recap:` line: its duration, what it read or downloaded in this run (skipped items not counted) with a rate per minute, and for downloads the volume with a rate per second.
 - Do not run two scripts on the same root at the same time.
+
+### Command line examples
+
+The menu only runs the scripts above: everything can be run without it, from the project root. `-T` gives plain output that can be written to a log file, and `python -u` writes it line by line. Each block below works on the active root of `.env`; to run it on another one, add `-e SPX_SITE_URL=... -e SPX_ROOT_NAME=...` after `run` (see [Configuration](#configuration)).
+
+One site, from metadata to past versions. The first script takes the site's path, the others its folder (`<site>`, see above). Here the site `/sites/hr/team`, in the folder `team`:
+
+```bash
+docker compose run --rm -T spx-extractor sh -c '
+  python -u src/extraction/extract_metadata.py /sites/hr/team
+  python -u src/extraction/extract_list_attachments.py team
+  python -u src/extraction/extract_versions.py team
+  python -u src/extraction/extract_list_versions.py team
+  python -u src/extraction/download_files.py --site team
+  python -u src/extraction/download_versions.py team
+'
+```
+
+For the site at `SPX_SITE_URL` itself, give its path (`/sites/hr` for `https://sp.example.org/sites/hr`, `/` for `https://intranet.example.org`) and the folder `_root`.
+
+A whole root, every step in order. It stops if the discovery does not reach the root; any other step that fails leaves its errors in its summary and the next steps still run. Errors are consolidated at the end of step 2.
+
+```bash
+docker compose run --rm -T spx-extractor sh -c '
+  out="${SPX_OUTPUT_DIR:-./discovery_output}"
+  python -u src/discovery/discover_sites.py || exit 1
+  python -u src/extraction/extract_metadata.py --all-from-discovery "$out/sites_index_$SPX_ROOT_NAME.json"
+  python -u src/extraction/extract_list_attachments.py --all
+  python -u src/extraction/extract_versions.py --all
+  python -u src/extraction/extract_list_versions.py --all
+  python -u src/extraction/download_files.py --all
+  for site in "$out/extraction/$SPX_ROOT_NAME"/*/; do
+    if [ -f "$site/site_metadata.json" ]; then
+      python -u src/extraction/download_versions.py "$(basename "$site")"
+    fi
+  done
+  python -u src/extraction/aggregate_stats.py --output stats_summary.json
+'
+```
+
+A long run in the background, its output in a log file, here the download of every file of the root:
+
+```bash
+nohup docker compose run --rm -T spx-extractor python -u src/extraction/download_files.py --all > download.log 2>&1 &
+tail -f download.log
+```
+
+Every step can resume: if a run is interrupted, run the same command again.
 
 ## Output
 
