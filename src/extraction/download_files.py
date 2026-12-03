@@ -8,7 +8,11 @@ Usage:
 
 --site and --all use the .meta.json already under
 SPX_OUTPUT_DIR/extraction/<SPX_ROOT_NAME>, for the active root only.
-Each file is written to <file>.spx-part, then renamed once complete.
+Each file is written to <file>.spx-part, then renamed once complete, and
+given the server's Modified date as its modification time. A file already on
+disk is downloaded again when its .meta.json (or the server, for a single
+library) gives a later Modified: the old copy stays until the new one is
+complete.
 """
 
 import os
@@ -16,6 +20,7 @@ import sys
 import json
 import logging
 import threading
+from datetime import datetime, timezone
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from urllib.parse import urlparse
 
@@ -31,11 +36,14 @@ ITEM_SELECT_FIELDS = [
     "Id",
     "GUID",
     "FileSizeDisplay",
+    "Modified",
 ]
 DEFAULT_WORKER_COUNT = 6
 MAX_WORKER_COUNT = 8
 PART_SUFFIX = ".spx-part"
 SIZE_TOLERANCE_BYTES = 1
+# Some file systems (FAT, SMB shares) keep modification times to 2 s.
+MTIME_TOLERANCE_SECONDS = 2
 _thread_local = threading.local()
 
 
@@ -47,6 +55,30 @@ def _parse_size(value):
         return int(value)
     except (TypeError, ValueError):
         return None
+
+
+def _parse_server_time(value):
+    """POSIX timestamp of a REST date (UTC ISO 8601, e.g. 2024-05-02T08:15:00Z), or None."""
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(value))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.timestamp()
+
+
+def _is_out_of_date(local_path, server_modified):
+    """
+    True when the server's copy changed after the local one: newer than the
+    modification time it was given (or, for a file downloaded before that,
+    the time it was written). False when server_modified is unknown.
+    """
+    if server_modified is None:
+        return False
+    return server_modified > os.path.getmtime(local_path) + MTIME_TOLERANCE_SECONDS
 
 
 def _get_thread_context(site_url, username, password, ca_bundle_path):
@@ -76,12 +108,16 @@ def _download_one_file(
     expected_size=None,
     relative_path=None,
     by_url=False,
+    server_modified=None,
 ):
     """
     Download one file to lib_dir/relative_path with this thread's context.
-    Skipped if the file already exists. A size mismatch with expected_size
-    is only logged. root_name/site_relative_url are copied into the result
-    for the summary. by_url fetches by FileRef instead of list item Id.
+    Skipped if the file already exists, unless server_modified (POSIX
+    timestamp) is later than its copy: it is then downloaded again
+    ("updated"). The file gets server_modified as its modification time.
+    A size mismatch with expected_size is only logged. root_name/
+    site_relative_url are copied into the result for the summary. by_url
+    fetches by FileRef instead of list item Id.
     """
     relative_path = relative_path or name
     local_path = os.path.join(lib_dir, relative_path)
@@ -99,13 +135,19 @@ def _download_one_file(
     if site_relative_url is not None:
         base_result["site_relative_url"] = site_relative_url
 
-    if os.path.exists(local_path):
+    updating = os.path.exists(local_path)
+    if updating and not _is_out_of_date(local_path, server_modified):
         logger.info(f"  SKIP '{relative_path}': already downloaded.")
         return {
             **base_result,
             "status": "skipped",
             "size_bytes": os.path.getsize(local_path),
         }
+    if updating:
+        logger.info(
+            f"  CHANGED '{relative_path}': modified on the server since it was "
+            f"downloaded, downloading it again."
+        )
 
     ctx = _get_thread_context(site_url, username, password, ca_bundle_path)
     part_path = local_path + PART_SUFFIX
@@ -120,6 +162,8 @@ def _download_one_file(
         with open(part_path, "wb") as f:
             target.download(f).execute_query()
         os.replace(part_path, local_path)
+        if server_modified is not None:
+            os.utime(local_path, (server_modified, server_modified))
         size_bytes = os.path.getsize(local_path)
 
         if expected_size is not None and size_bytes != expected_size:
@@ -129,7 +173,11 @@ def _download_one_file(
             )
 
         logger.info(f"  OK '{relative_path}': {size_bytes} bytes.")
-        return {**base_result, "status": "ok", "size_bytes": size_bytes}
+        return {
+            **base_result,
+            "status": "updated" if updating else "ok",
+            "size_bytes": size_bytes,
+        }
     except Exception as e:
         logger.error(f"  FAILED '{relative_path}': {e}")
         if os.path.exists(part_path):
@@ -204,6 +252,7 @@ def download_library(
                     if relative
                     else name.replace("/", "_")
                 ),
+                _parse_server_time(props.get("Modified")),
             )
         )
     if limit is not None and len(files_to_download) > limit:
@@ -230,8 +279,16 @@ def download_library(
                 logger,
                 expected_size=expected_size,
                 relative_path=relative_path,
+                server_modified=server_modified,
             ): name
-            for name, file_ref, item_id, expected_size, relative_path in files_to_download
+            for (
+                name,
+                file_ref,
+                item_id,
+                expected_size,
+                relative_path,
+                server_modified,
+            ) in files_to_download
         }
         for future in as_completed(futures):
             results.append(future.result())
@@ -353,6 +410,9 @@ def discover_all_downloadable_files(
                                 "expected_size": _parse_size(
                                     meta.get("FileSizeDisplay")
                                 ),
+                                "server_modified": _parse_server_time(
+                                    meta.get("Modified")
+                                ),
                                 "relative_path": os.path.relpath(
                                     os.path.join(dirpath, fname), container_dir
                                 )[: -len(".meta.json")],
@@ -437,6 +497,7 @@ def _run_scoped_mode(
                 expected_size=task["expected_size"],
                 relative_path=task["relative_path"],
                 by_url=task["kind"] == "attachment",
+                server_modified=task["server_modified"],
             ): task["name"]
             for task in tasks
         }
@@ -452,14 +513,19 @@ def _run_scoped_mode(
     with open(summary_path, "w", encoding="utf-8") as f:
         json.dump(results, f, ensure_ascii=False, indent=2)
 
-    ok_count = sum(1 for r in results if r["status"] == "ok")
-    skipped_count = sum(1 for r in results if r["status"] == "skipped")
-    error_count = len(results) - ok_count - skipped_count
-    logger.info(
-        f"Done: {ok_count} downloaded, {skipped_count} already present (skipped), "
-        f"{error_count} failed, out of {len(results)}."
-    )
+    _log_counts(results, logger)
     logger.info(f"Summary written to {summary_path}")
+
+
+def _log_counts(results, logger):
+    counts = {"ok": 0, "updated": 0, "skipped": 0, "error": 0}
+    for r in results:
+        counts[r["status"]] += 1
+    logger.info(
+        f"Done: {counts['ok']} downloaded, {counts['updated']} downloaded again "
+        f"(changed on the server), {counts['skipped']} already present (skipped), "
+        f"{counts['error']} failed, out of {len(results)}."
+    )
 
 
 def main():
@@ -633,13 +699,7 @@ def main():
     with open(summary_path, "w", encoding="utf-8") as f:
         json.dump(results, f, ensure_ascii=False, indent=2)
 
-    ok_count = sum(1 for r in results if r["status"] == "ok")
-    skipped_count = sum(1 for r in results if r["status"] == "skipped")
-    error_count = len(results) - ok_count - skipped_count
-    logger.info(
-        f"Done: {ok_count} downloaded, {skipped_count} already present (skipped), "
-        f"{error_count} failed, out of {len(results)}."
-    )
+    _log_counts(results, logger)
     logger.info(f"Summary written to {summary_path}")
 
 

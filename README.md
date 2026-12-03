@@ -20,7 +20,7 @@ Nothing is transformed: files (OneNote notebooks included) are copied as they ar
 - Classic SharePoint REST API (`_api/...`), not Microsoft Graph.
 - All calls go through one persistent HTTP session with adaptive throttling: a base delay of 0.3 s between calls, doubled when the server is under strain (up to 5 s), then eased back.
 - Every step can resume. Lists and libraries unchanged since the last success are skipped (`LastItemModifiedDate`), unless their `.state.json` predates the current format; file and list item versions are resumed per file and per item. A single-site run is merged into the root's `run_summary.json`; `--all-from-discovery` rewrites it at the end of the run.
-- Downloads use several threads. Each file is written to `<file>.spx-part`, then renamed, so a file under its final name is always complete.
+- Downloads use several threads. Each file is written to `<file>.spx-part`, then renamed, so a file under its final name is always complete. It is given the server's modification date (`Modified`).
 - Every HTTP call is logged to SQLite (`<SPX_OUTPUT_DIR>/monitoring.sqlite3`), which the bundled Grafana can read.
 
 System lists are recognised by their internal name (`EntityTypeName`) and template (`BaseTemplate`), and roles by their type (`RoleTypeKind`), so the extraction does not depend on the site language.
@@ -56,7 +56,7 @@ All settings are environment variables, read from `.env` by Docker Compose.
 | Variable | Required | Description |
 |---|---|---|
 | `SPX_SITE_URL` | yes | URL of the site collection to extract (the *root*). Host-named (`https://intranet.example.org`) or path-based (`https://sp.example.org/sites/hr`). |
-| `SPX_ROOT_NAME` | yes | Name you give that root: letters, digits, `-` and `_`. Used for the output folder and file names. |
+| `SPX_ROOT_NAME` | yes | Short label you choose for that root, e.g. `hr`. Not read from SharePoint. Letters, digits, `-` and `_` only. It is the `<root>` in output paths (see [Root name](#root-name)). |
 | `SPX_USERNAME` | yes | NTLM account, e.g. `DOMAIN\user`. |
 | `SPX_PASSWORD` | yes | Its password. |
 | `SPX_CA_BUNDLE` | no | Path of a PEM CA bundle, as seen from the container (e.g. `/app/certs/ca_bundle.pem`). Empty: certifi's public CA list. |
@@ -65,6 +65,18 @@ All settings are environment variables, read from `.env` by Docker Compose.
 | `SPX_INSPECT_LIST` | no | List whose fields `inspect_path.py` also prints. |
 | `SPX_DOCKER_SUBNET` | no | Subnet of the extractor's Docker network, default `10.200.0.0/24` (see [Docker network](#docker-network)). |
 | `SPX_MONITOR_DB` | no | SQLite file for the HTTP call log, default `<SPX_OUTPUT_DIR>/monitoring.sqlite3`. |
+
+### Root name
+
+`SPX_ROOT_NAME` is a label of your own, not a SharePoint title or URL segment. The extractor uses it only to name what it writes, so you can tell several roots apart in the same output folder:
+
+| `SPX_SITE_URL` | `SPX_ROOT_NAME` | Written to |
+|---|---|---|
+| `https://intranet.example.org` | `intranet` | `discovery_output/sites_index_intranet.json`, `discovery_output/extraction/intranet/` |
+| `https://sp.example.org/sites/hr` | `hr` | `discovery_output/sites_index_hr.json`, `discovery_output/extraction/hr/` |
+
+- Give each root its own name. Two roots under the same name overwrite each other's discovery index and mix their extractions.
+- Keep the same name for a root from one run to the next. The extraction and download steps find the sites through `sites_index_<root>.json` and resume from the files under `extraction/<root>/`: with a new name, they no longer find the previous work and start from scratch in a new folder.
 
 One root is one `SPX_SITE_URL` + `SPX_ROOT_NAME` pair, and every script works on that root only. To process another one without editing `.env`, override both:
 
@@ -100,6 +112,7 @@ Commands run in the container, from the project root: `docker compose run --rm s
 - `extract_metadata.py --permissions-all` (menu: Permissions catch-up) extracts the permissions of every site already extracted without error whose `permissions.json` is missing or predates the current format (`format` 2, which adds folder, file and item permissions). Up-to-date files are skipped.
 - Permissions are read for every list but the hidden ones the metadata extraction skips: system lists such as `SitePages` or `Style Library` are kept, as only their content is skipped. Folders, files and items are scanned for their own permissions: one paged read per non-empty list, then one role assignment read per item found. SharePoint group members are read once per site. Anything that could not be read is listed in `items_scan_errors`.
 - `download_files.py` also works per site (`--site <site>`) or per library (`<site path> <library title>`), with `--workers N` (default 6) and `--limit N`.
+- A file already downloaded is skipped, unless its `Modified` in the `.meta.json` is later than the local copy's modification date: it is then downloaded again (`updated` in the summary), and the old copy stays until the new one is complete. Re-run step 2 before step 6 to pick up changes. Its size is not compared: SharePoint writes the document properties into some files (old Office formats, `.msg`) as they are downloaded, so they rarely match `FileSizeDisplay`. List attachments are only downloaded once.
 - Do not run two scripts on the same root at the same time.
 
 ## Output
