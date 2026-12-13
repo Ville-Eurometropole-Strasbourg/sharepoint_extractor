@@ -210,7 +210,7 @@ Entry point: `src/main.py`, the interactive menu started by default in the conta
 | | `download_versions.py` | Binaries of past versions, size checked to the byte |
 | | `enrich_file_meta.py` | Adds created / modified dates and authors to a site's `.meta.json` |
 | | `extract_site_users.py` | User table of a site collection (`site_users.json`), to resolve the `<Column>Id` fields of list items |
-| | `inventory_site_pages.py`, `extract_page_history.py` | Page inventory of a site, version history of a page |
+| | `inventory_site_pages.py`, `extract_page_history.py` | Page inventory of a site (web parts included, see [Page inventory](#page-inventory)), version history of a page |
 | | `aggregate_stats.py` | Counts and volumes from the files on disk, no SharePoint call |
 | | `consolidate_errors.py` | All errors of all `run_summary.json` files, to `errors_consolidated.csv` |
 | `reporting/` | `extract_full_control_members.py` | CSV of people with full control on each site (`--role` adds custom roles) |
@@ -236,6 +236,35 @@ Known limits:
 - Unpublished `0.1` drafts have no history and are skipped.
 - Versions the library did not keep (versioning disabled, version limit reached) cannot be recovered through the API.
 - Deleted AD accounts have no login any more, only their display name.
+
+## Page inventory
+
+`inventory_site_pages.py <root> <site>` reads the wiki and publishing page libraries of a site already extracted by step 2 (it reads its `site_metadata.json`). `<root>` is the root name and `<site>` the site's folder under `discovery_output/extraction/<root>/`. It writes `pages/pages_inventory.json` in that folder, and the body of each page under `pages/content/`:
+
+```bash
+docker compose run --rm spx-extractor python src/extraction/inventory_site_pages.py <root> <site>
+```
+
+`pages_inventory.json` holds the site URL (`site_url`), the page libraries (`page_libraries`), one entry per page (`pages`), the Quick Launch navigation (`quick_launch`) and the errors of the run (`errors`). A page entry lists its fields (`field_names`), the size of each body (`content_fields`), its version labels (`history_labels`) and its web parts (`web_parts`).
+
+The web parts of a classic page (`.aspx`) are read in the shared view (`GetLimitedWebPartManager(1)`). Each entry of `web_parts` has:
+
+| Key | Value |
+|---|---|
+| `id`, `title` | `WebPartDefinition.Id`, `WebPart.Title` |
+| `title_url` | `WebPart.TitleUrl` |
+| `zone_id` | `WebPartDefinition.ZoneId`: the zone identifier, as the server returns it (the API reference describes nothing more) |
+| `zone_index` | `WebPart.ZoneIndex`: its index in the zone (0 for the first, according to the API reference) |
+| `hidden`, `is_closed` | `WebPart.Hidden` and `WebPart.IsClosed`, as the server returns them |
+| `properties` | `WebPart.Properties`: the name / value pairs of the web part (`{}` when it has none) |
+| `type_name` | The .NET type, read from the XML export of the web part (`ExportWebPart`): the `name` of `metaData/type`, which is the type followed by its assembly when the export gives it |
+| `type_error` | Only when there is no `type_name`: why |
+| `webpart_type`, `webpart_keys`, `raw_keys` | Unchanged. `webpart_type` is the Python class the client library gives the object (`WebPart`), not a SharePoint type. The two lists are the names of the values the read returned: they tell a value the server did not return from a `null` it did |
+
+- The first read asks for everything above. A server that refuses it gets a poorer read: the position and state without `properties`, then `id`, `title` and `title_url` alone, which is what the inventory used to read. The errors of the refused reads are listed in `web_parts_details_errors` on the page, and a value the read did not ask for is `null`.
+- If even the last read fails, the page has `web_parts_error` and no web part.
+- The export is one more call per web part. If it fails, `type_name` is `null` and `type_error` gives the reason; the rest of the web part is kept.
+- The console shows counts only: pages and web parts read, typed, and with errors.
 
 ## TLS
 
