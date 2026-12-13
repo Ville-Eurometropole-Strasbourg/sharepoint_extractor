@@ -147,6 +147,23 @@ def _export(type_name, namespace=V3_NAMESPACE):
     )
 
 
+def _export_v2(type_name, assembly):
+    """
+    A web part exported in the older .dwp format (version 2), as the farm
+    sends it for some web parts: the XML declares UTF-16 and the type and
+    its assembly are two elements of the root.
+    """
+    return (
+        '<?xml version="1.0" encoding="utf-16"?>'
+        '<WebPart xmlns="http://schemas.microsoft.com/WebPart/v2">'
+        "<Title>Some title</Title>"
+        + (f"<Assembly>{assembly}</Assembly>" if assembly is not None else "")
+        + f"<TypeName>{type_name}</TypeName>"
+        "<FrameType>Default</FrameType>"
+        "</WebPart>"
+    )
+
+
 def _reply(url, payload, status=200):
     """A reply of the site (JSON, odata=verbose), or its HTTP error."""
     response = requests.Response()
@@ -166,8 +183,11 @@ class _Farm:
     """
     A site answered at its HTTP edge. The client library builds the requests
     and reads the replies as in production, only the transport is replaced.
-    The replies follow what the library expects of odata=verbose: they were
-    not recorded from a farm.
+    The replies of a web part read have the data keys, and the types of values,
+    that a SharePoint 2019 farm returned (not the detail of __metadata). The
+    exports hold, where the farm puts them, the elements that the code reads.
+    The values are invented. The other replies follow what the library
+    expects of odata=verbose.
 
     web_parts: the web parts of every page, as dicts keyed like the fields of a
         read ("Id", "ZoneId", "WebPart/Title"...). A read returns the fields
@@ -333,12 +353,29 @@ class WebPartTypeNameTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no type name"):
             isp.web_part_type_name(export)
 
-    def test_another_format_names_the_element_it_found(self):
-        export = (
-            '<WebPart xmlns="http://schemas.microsoft.com/WebPart/v2">'
-            "<TypeName>Some.Type</TypeName></WebPart>"
+    def test_the_older_format_gives_the_type_and_its_assembly(self):
+        # The same type, written by the two formats the farm exports in.
+        type_name, assembly = IMAGE_VIEWER.split(", ", 1)
+        export = _export_v2(type_name, assembly)
+        self.assertEqual(isp.web_part_type_name(export), IMAGE_VIEWER)
+
+    def test_the_older_format_without_assembly_gives_the_type_alone(self):
+        self.assertEqual(
+            isp.web_part_type_name(_export_v2("Some.Type", None)), "Some.Type"
         )
-        with self.assertRaisesRegex(ValueError, r"no type name .*root: WebPart"):
+
+    def test_the_older_format_without_a_type_is_refused(self):
+        for type_name in ("", "  "):
+            with self.subTest(type_name=type_name):
+                export = _export_v2(type_name, "Some.Assembly")
+                with self.assertRaisesRegex(
+                    ValueError, r"no type name .*root: WebPart"
+                ):
+                    isp.web_part_type_name(export)
+
+    def test_a_format_it_does_not_know_names_the_element_it_found(self):
+        export = '<Something xmlns="urn:other"><Name>Some.Type</Name></Something>'
+        with self.assertRaisesRegex(ValueError, r"no type name .*root: Something"):
             isp.web_part_type_name(export)
 
     def test_what_is_not_xml_is_refused(self):
@@ -555,6 +592,27 @@ class InventoryWebPartsTest(unittest.TestCase):
         self.assertEqual((notes["title"], notes["zone_id"]), ("Team notes", "Body"))
         self.assertIn(
             "[INFO] web parts: 2, typed: 1, type errors: 1, "
+            "pages read with fewer details: 0",
+            printed,
+        )
+
+    def test_a_web_part_exported_in_the_older_format_is_typed(self):
+        type_name, assembly = IMAGE_VIEWER.split(", ", 1)
+        farm = _Farm(
+            [LINKS, NOTES],
+            exports={
+                LINKS["Id"]: _export(CONTENT_EDITOR),
+                NOTES["Id"]: _export_v2(type_name, assembly),
+            },
+        )
+        inventory, printed = self.inventory(farm)
+
+        links, notes = inventory["pages"][0]["web_parts"]
+        self.assertEqual(links["type_name"], CONTENT_EDITOR)
+        self.assertEqual(notes["type_name"], IMAGE_VIEWER)
+        self.assertNotIn("type_error", notes)
+        self.assertIn(
+            "[INFO] web parts: 2, typed: 2, type errors: 0, "
             "pages read with fewer details: 0",
             printed,
         )

@@ -104,10 +104,13 @@ def _local_name(tag):
 
 def web_part_type_name(export):
     """
-    .NET type of a web part, from its XML export (ExportWebPart): the name
-    attribute of metaData/type in the .webpart format (version 3), which is
-    the type followed, when the export gives it, by its assembly. Raises
-    ValueError when the export names no type.
+    .NET type of a web part, from its XML export (ExportWebPart). SharePoint
+    2019 exports in two formats, depending on the web part. In the .webpart
+    format (version 3) the type is the name attribute of metaData/type: the
+    type followed, when the export gives it, by its assembly. In the older
+    .dwp format (version 2) the root has the two elements TypeName and
+    Assembly, which are joined the same way. Raises ValueError when the
+    export names no type.
     """
     if isinstance(export, bytes):
         export = export.decode("utf-8", errors="replace")
@@ -127,6 +130,9 @@ def web_part_type_name(export):
         for child in element:
             if _local_name(child.tag) == "type" and child.get("name"):
                 return child.get("name")
+    older = {_local_name(child.tag): (child.text or "").strip() for child in root}
+    if older.get("TypeName"):
+        return ", ".join(filter(None, (older["TypeName"], older.get("Assembly"))))
     raise ValueError(f"no type name in the export (root: {_local_name(root.tag)})")
 
 

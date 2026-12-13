@@ -257,13 +257,13 @@ The web parts of a classic page (`.aspx`) are read in the shared view (`GetLimit
 | `zone_index` | `WebPart.ZoneIndex`: its index in the zone (0 for the first, according to the API reference) |
 | `hidden`, `is_closed` | `WebPart.Hidden` and `WebPart.IsClosed`, as the server returns them |
 | `properties` | `WebPart.Properties`: the name / value pairs of the web part (`{}` when it has none) |
-| `type_name` | The .NET type, read from the XML export of the web part (`ExportWebPart`): the `name` of `metaData/type`, which is the type followed by its assembly when the export gives it |
+| `type_name` | The .NET type, read from the XML export of the web part (`ExportWebPart`), as the type followed by its assembly when the export gives it. SharePoint 2019 exports in two formats, depending on the web part: the `name` of `metaData/type` in the `.webpart` format, `TypeName` and `Assembly` in the older `.dwp` format |
 | `type_error` | Only when there is no `type_name`: why |
 | `webpart_type`, `webpart_keys`, `raw_keys` | Unchanged. `webpart_type` is the Python class the client library gives the object (`WebPart`), not a SharePoint type. The two lists are the names of the values the read returned: they tell a value the server did not return from a `null` it did |
 
 - The first read asks for everything above. A server that refuses it gets a poorer read: the position and state without `properties`, then `id`, `title` and `title_url` alone, which is what the inventory used to read. The errors of the refused reads are listed in `web_parts_details_errors` on the page, and a value the read did not ask for is `null`.
 - If even the last read fails, the page has `web_parts_error` and no web part.
-- The export is one more call per web part. If it fails, `type_name` is `null` and `type_error` gives the reason; the rest of the web part is kept.
+- The export is one more call per web part. If it fails, `type_name` is `null` and `type_error` gives the reason; the rest of the web part is kept. A web part whose export mode is none cannot be exported: the server answers 400.
 - The console shows counts only: pages and web parts read, typed, and with errors.
 
 ## TLS
