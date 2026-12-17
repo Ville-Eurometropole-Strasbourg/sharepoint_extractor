@@ -208,7 +208,7 @@ Entry point: `src/main.py`, the interactive menu started by default in the conta
 | | `extract_list_versions.py` | `items_versions.json` for each list whose items have a history |
 | | `download_files.py` | Binaries of files and attachments |
 | | `download_versions.py` | Binaries of past versions, size checked to the byte |
-| | `enrich_file_meta.py` | Adds created / modified dates and authors to a site's `.meta.json` |
+| | `enrich_file_meta.py` | Adds the title, created / modified dates and authors to a site's `.meta.json` |
 | | `extract_site_users.py` | User table of a site collection (`site_users.json`), to resolve the `<Column>Id` fields of list items |
 | | `inventory_site_pages.py`, `extract_page_history.py` | Page inventory of a site, version history of a page |
 | | `aggregate_stats.py` | Counts and volumes from the files on disk, no SharePoint call |
