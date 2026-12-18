@@ -175,8 +175,11 @@ def _download_one_file(
             target = (
                 ctx.web.lists.get_by_title(library_title).items.get_by_id(item_id).file
             )
+        # Not target.download(): it first asks the server for a path that this
+        # address does not need, i.e. two calls per file.
+        content = target.get_content().execute_query().value
         with open(part_path, "wb") as f:
-            target.download(f).execute_query()
+            f.write(content)
         os.replace(part_path, local_path)
         if server_modified is not None:
             os.utime(local_path, (server_modified, server_modified))
