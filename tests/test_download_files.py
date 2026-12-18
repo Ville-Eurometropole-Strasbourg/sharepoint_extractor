@@ -321,5 +321,24 @@ class LogCountsTest(unittest.TestCase):
         recap.log.assert_called_once_with({"files downloaded": 2}, size_bytes=150)
 
 
+class WorkerCountTest(unittest.TestCase):
+    def read(self, value):
+        with mock.patch.dict(os.environ, {df.WORKERS_ENV: value}):
+            return df.default_worker_count()
+
+    def test_default_when_empty(self):
+        self.assertEqual(self.read(""), df.DEFAULT_WORKER_COUNT)
+
+    def test_value_in_range(self):
+        self.assertEqual(self.read("1"), 1)
+        self.assertEqual(self.read("20"), 20)
+
+    def test_invalid_value_exits(self):
+        for value in ("0", "21", "-1", "2.5", "many"):
+            with self.subTest(value=value), mock.patch("builtins.print"):
+                with self.assertRaises(SystemExit):
+                    self.read(value)
+
+
 if __name__ == "__main__":
     unittest.main()

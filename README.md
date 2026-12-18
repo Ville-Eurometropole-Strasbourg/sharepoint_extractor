@@ -18,7 +18,7 @@ Nothing is transformed: files (OneNote notebooks included) are copied as they ar
 - Python, run in Docker.
 - NTLM authentication through `office365-rest-python-client` 2.6.2 and `requests_ntlm`. Version 3.0.0 of the client no longer supports NTLM.
 - Classic SharePoint REST API (`_api/...`), not Microsoft Graph.
-- All calls go through one persistent HTTP session with adaptive throttling: a base delay of 0.3 s between calls, doubled when the server is under strain (up to 5 s), then eased back.
+- All calls go through one persistent HTTP session with adaptive throttling: a base delay of 0.3 s between calls (`SPX_BASE_DELAY`), doubled when the server is under strain (up to 5 s), then eased back. Strain is a 429 or 5xx answer, a connection error, or an answer slower than 3 s plus 1 s per MB received.
 - Every step can resume. Lists and libraries unchanged since the last success are skipped (`LastItemModifiedDate`), unless their `.state.json` predates the current format; file and list item versions are resumed per file and per item. A single-site run is merged into the root's `run_summary.json`; `--all-from-discovery` rewrites it at the end of the run.
 - Downloads use several threads. Each file is written to `<file>.spx-part`, then renamed, so a file under its final name is always complete. It is given the server's modification date (`Modified`).
 - Every HTTP call is logged to SQLite (`<SPX_OUTPUT_DIR>/monitoring.sqlite3`), which the bundled Grafana can read.
@@ -65,6 +65,8 @@ All settings are environment variables, read from `.env` by Docker Compose.
 | `SPX_INSPECT_LIST` | no | List whose fields `inspect_path.py` also prints. |
 | `SPX_DOCKER_SUBNET` | no | Subnet of the extractor's Docker network, default `10.200.0.0/24` (see [Docker network](#docker-network)). |
 | `SPX_MONITOR_DB` | no | SQLite file for the HTTP call log, default `<SPX_OUTPUT_DIR>/monitoring.sqlite3`. |
+| `SPX_BASE_DELAY` | no | Seconds between two calls, default `0.3`, from `0.05` to `5`. It caps the request rate, whatever the number of workers: about 3 requests/s at `0.3`, 20 at `0.05`. Agree on a lower value with the farm's administrator first. |
+| `SPX_WORKERS` | no | Parallel downloads of `download_files.py`, default `6`, up to `20`. |
 
 ### Root name
 
@@ -111,7 +113,7 @@ Commands run in the container, from the project root: `docker compose run --rm s
 - A single site can be extracted with `extract_metadata.py /sites/hr/team`. Its result is merged into the root's `run_summary.json`.
 - `extract_metadata.py --permissions-all` (menu: Permissions catch-up) extracts the permissions of every site already extracted without error whose `permissions.json` is missing or predates the current format (`format` 2, which adds folder, file and item permissions). Up-to-date files are skipped.
 - Permissions are read for every list but the hidden ones the metadata extraction skips: system lists such as `SitePages` or `Style Library` are kept, as only their content is skipped. Folders, files and items are scanned for their own permissions: one paged read per non-empty list, then one role assignment read per item found. SharePoint group members are read once per site. Anything that could not be read is listed in `items_scan_errors`.
-- `download_files.py` also works per site (`--site <site>`) or per library (`<site path> <library title>`), with `--workers N` (default 6) and `--limit N`.
+- `download_files.py` also works per site (`--site <site>`) or per library (`<site path> <library title>`), with `--workers N` (default `SPX_WORKERS`, else 6) and `--limit N`.
 - A file already downloaded is skipped, unless its `Modified` in the `.meta.json` is later than the local copy's modification date: it is then downloaded again (`updated` in the summary), and the old copy stays until the new one is complete. Re-run step 2 before step 7 to pick up changes. Its size is not compared: SharePoint writes the document properties into some files (old Office formats, `.msg`) as they are downloaded, so they rarely match `FileSizeDisplay`. List attachments are only downloaded once.
 - Each step ends with a `Recap:` line: its duration, what it read or downloaded in this run (skipped items not counted) with a rate per minute, and for downloads the volume with a rate per second.
 - Do not run two scripts on the same root at the same time.
