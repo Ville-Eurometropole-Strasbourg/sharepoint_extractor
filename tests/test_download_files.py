@@ -7,6 +7,10 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import requests
+from office365.runtime.client_request import ClientRequest
+from office365.sharepoint.client_context import ClientContext
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src" / "extraction"))
 
@@ -48,9 +52,10 @@ def _item(item_id, file_ref, folder=False):
     )
 
 
-def _fake_download(stream):
-    stream.write(CONTENT)
-    return mock.MagicMock()
+def _fake_content():
+    result = mock.Mock(value=CONTENT)
+    result.execute_query.return_value = result
+    return result
 
 
 class DownloadLibraryTest(unittest.TestCase):
@@ -79,7 +84,9 @@ class DownloadLibraryTest(unittest.TestCase):
             read_root.side_effect = root_folder_error
         else:
             read_root.return_value.properties = {"ServerRelativeUrl": LIBRARY_ROOT}
-        sp_list.items.get_by_id.return_value.file.download.side_effect = _fake_download
+        sp_list.items.get_by_id.return_value.file.get_content.side_effect = (
+            _fake_content
+        )
         with mock.patch.object(df, "build_context", return_value=ctx):
             return df.download_library(
                 "https://sp/sites/team",
@@ -222,9 +229,9 @@ class DownloadAgainWhenChangedTest(unittest.TestCase):
         self.logger = mock.Mock()
         self.ctx = mock.MagicMock()
         self.file_download = (
-            self.ctx.web.get_file_by_server_relative_url.return_value.download
+            self.ctx.web.get_file_by_server_relative_url.return_value.get_content
         )
-        self.file_download.side_effect = _fake_download
+        self.file_download.side_effect = _fake_content
 
     def existing_copy(self, mtime):
         with open(self.local_path, "wb") as f:
@@ -304,6 +311,68 @@ class DownloadAgainWhenChangedTest(unittest.TestCase):
         )
 
 
+class OneCallPerFileTest(unittest.TestCase):
+    """The real client library, with a simulated transport."""
+
+    def download(self, by_url, status=200, content=CONTENT):
+        self.urls = []
+
+        def respond(_, request):
+            self.urls.append(request.url)
+            response = requests.Response()
+            response.status_code = status
+            response._content = content
+            response.headers["Content-Type"] = "application/octet-stream"
+            response.raise_for_status()
+            return response
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        ctx = ClientContext("https://sp/sites/team")
+        with mock.patch.object(
+            df, "_get_thread_context", return_value=ctx
+        ), mock.patch.object(ClientRequest, "execute_request_direct", respond):
+            result = df._download_one_file(
+                "https://sp/sites/team",
+                "user",
+                "password",
+                None,
+                "Documents",
+                tmp.name,
+                "report.docx",
+                "/sites/team/Documents/report.docx",
+                7,
+                mock.Mock(),
+                by_url=by_url,
+            )
+        written = {
+            name: Path(tmp.name, name).read_bytes() for name in os.listdir(tmp.name)
+        }
+        return result, written
+
+    def test_a_file_costs_one_call(self):
+        for by_url, address in (
+            (False, "/items/GetById(7)/File/$value"),
+            (True, "/$value"),
+        ):
+            for content in (CONTENT, b""):
+                with self.subTest(by_url=by_url, content=content):
+                    result, written = self.download(by_url, content=content)
+
+                    self.assertEqual(result["status"], "ok")
+                    self.assertEqual(written, {"report.docx": content})
+                    self.assertEqual(len(self.urls), 1)
+                    self.assertTrue(self.urls[0].endswith(address), self.urls[0])
+
+    def test_a_refused_file_is_an_error_and_leaves_nothing_on_disk(self):
+        for status in (401, 404, 503):
+            with self.subTest(status=status):
+                result, written = self.download(False, status=status)
+
+                self.assertEqual(result["status"], "error")
+                self.assertEqual(written, {})
+
+
 class LogCountsTest(unittest.TestCase):
     """The recap counts the files this run wrote, not those already there."""
 
@@ -319,6 +388,25 @@ class LogCountsTest(unittest.TestCase):
         df._log_counts(results, mock.Mock(), recap)
 
         recap.log.assert_called_once_with({"files downloaded": 2}, size_bytes=150)
+
+
+class WorkerCountTest(unittest.TestCase):
+    def read(self, value):
+        with mock.patch.dict(os.environ, {df.WORKERS_ENV: value}):
+            return df.default_worker_count()
+
+    def test_default_when_empty(self):
+        self.assertEqual(self.read(""), df.DEFAULT_WORKER_COUNT)
+
+    def test_value_in_range(self):
+        self.assertEqual(self.read("1"), 1)
+        self.assertEqual(self.read("20"), 20)
+
+    def test_invalid_value_exits(self):
+        for value in ("0", "21", "-1", "2.5", "many"):
+            with self.subTest(value=value), mock.patch("builtins.print"):
+                with self.assertRaises(SystemExit):
+                    self.read(value)
 
 
 if __name__ == "__main__":

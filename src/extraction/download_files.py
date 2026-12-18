@@ -39,8 +39,9 @@ ITEM_SELECT_FIELDS = [
     "FileSizeDisplay",
     "Modified",
 ]
+WORKERS_ENV = "SPX_WORKERS"
 DEFAULT_WORKER_COUNT = 6
-MAX_WORKER_COUNT = 8
+MAX_WORKER_COUNT = 20
 PART_SUFFIX = ".spx-part"
 SIZE_TOLERANCE_BYTES = 1
 # Some file systems (FAT, SMB shares) keep modification times to 2 s.
@@ -56,6 +57,20 @@ def _parse_size(value):
         return int(value)
     except (TypeError, ValueError):
         return None
+
+
+def default_worker_count():
+    """SPX_WORKERS, or the default. Exits if it is invalid."""
+    raw = os.environ.get(WORKERS_ENV, "").strip()
+    if not raw:
+        return DEFAULT_WORKER_COUNT
+    if not raw.isdecimal() or not 1 <= int(raw) <= MAX_WORKER_COUNT:
+        print(
+            f"[ERROR] {WORKERS_ENV}='{raw}': must be a whole number between 1 and "
+            f"{MAX_WORKER_COUNT}."
+        )
+        sys.exit(1)
+    return int(raw)
 
 
 def _parse_server_time(value):
@@ -160,8 +175,11 @@ def _download_one_file(
             target = (
                 ctx.web.lists.get_by_title(library_title).items.get_by_id(item_id).file
             )
+        # Not target.download(): it first asks the server for a path that this
+        # address does not need, i.e. two calls per file.
+        content = target.get_content().execute_query().value
         with open(part_path, "wb") as f:
-            target.download(f).execute_query()
+            f.write(content)
         os.replace(part_path, local_path)
         if server_modified is not None:
             os.utime(local_path, (server_modified, server_modified))
@@ -575,7 +593,7 @@ def main():
                 print("[ERROR] --limit must be at least 1.")
                 sys.exit(1)
 
-        worker_count = DEFAULT_WORKER_COUNT
+        worker_count = default_worker_count()
         if "--workers" in args:
             w_idx = args.index("--workers")
             try:
@@ -616,7 +634,7 @@ def main():
                 print("[ERROR] --all's limit must be at least 1.")
                 sys.exit(1)
 
-        worker_count = DEFAULT_WORKER_COUNT
+        worker_count = default_worker_count()
         if "--workers" in args:
             w_idx = args.index("--workers")
             try:
@@ -658,7 +676,7 @@ def main():
     if not url_suffix.startswith("/"):
         url_suffix = "/" + url_suffix
 
-    worker_count = DEFAULT_WORKER_COUNT
+    worker_count = default_worker_count()
     if "--workers" in args:
         idx = args.index("--workers")
         try:
