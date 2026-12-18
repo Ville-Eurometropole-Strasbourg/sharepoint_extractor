@@ -8,13 +8,15 @@ Only the domain comes from SPX_SITE_URL; the site path comes from
 site_metadata.json.
 
 Writes under <SPX_OUTPUT_DIR>/extraction/<root>/<slug>/pages/:
-    pages_inventory.json   fields, web parts, navigation, version labels
+    pages_inventory.json   fields, web parts (position, state, properties,
+                           type), navigation, version labels
     content/<name>.html    raw page HTML (never printed)
 """
 
 import json
 import os
 import sys
+import xml.etree.ElementTree as ET
 from urllib.parse import urlparse
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -27,9 +29,127 @@ CONTENT_FIELDS = ("WikiField", "PublishingPageContent", "CanvasContent1")
 # Page libraries: 119 = Site Pages (wiki), 850 = Pages (publishing).
 PAGE_LIBRARY_TEMPLATES = (119, 850)
 
+# Fields of the web part read, as (select, expand) pairs, richest first (see
+# read_web_parts). WEB_PART_IDENTITY is what the inventory always asked for.
+WEB_PART_IDENTITY = ["Id", "WebPart/Title", "WebPart/TitleUrl"]
+WEB_PART_POSITION_AND_STATE = [
+    "ZoneId",
+    "WebPart/ZoneIndex",
+    "WebPart/Hidden",
+    "WebPart/IsClosed",
+]
+WEB_PART_READS = (
+    (
+        WEB_PART_IDENTITY + WEB_PART_POSITION_AND_STATE + ["WebPart/Properties"],
+        ["WebPart", "WebPart/Properties"],
+    ),
+    (WEB_PART_IDENTITY + WEB_PART_POSITION_AND_STATE, ["WebPart"]),
+    (WEB_PART_IDENTITY, ["WebPart"]),
+)
+
 
 def safe_name(name):
     return "".join(c if c.isalnum() or c in "-_." else "_" for c in name)
+
+
+def read_web_parts(manager):
+    """
+    Web part definitions of a page, and the errors of the reads the server
+    refused before the one that worked. The reads of WEB_PART_READS are tried
+    in order, so that a farm refusing one of the richer reads still returns
+    the web parts. The error of the last read is raised when none works.
+    """
+    refused = []
+    for index, (select, expand) in enumerate(WEB_PART_READS):
+        try:
+            parts = (
+                manager.web_parts.select(select).expand(expand).get().execute_query()
+            )
+            return parts, refused
+        except Exception as e:
+            if index == len(WEB_PART_READS) - 1:
+                raise
+            refused.append(str(e)[:300])
+
+
+def describe_web_part(part):
+    """
+    One web part definition as written to the inventory. The values are
+    those of the definition (Id, ZoneId) and of its WebPart (Title, TitleUrl,
+    ZoneIndex, Hidden, IsClosed, Properties); None for what the read did not
+    return. webpart_type, webpart_keys and raw_keys are kept as they were.
+    """
+    web_part = part.properties.get("WebPart") or {}
+    values = (
+        web_part if isinstance(web_part, dict) else getattr(web_part, "properties", {})
+    )
+    return {
+        "id": part.properties.get("Id"),
+        "title": values.get("Title"),
+        "webpart_type": type(web_part).__name__,
+        "webpart_keys": sorted(values.keys()),
+        "raw_keys": sorted(part.properties.keys()),
+        "title_url": values.get("TitleUrl"),
+        "zone_id": part.properties.get("ZoneId"),
+        "zone_index": values.get("ZoneIndex"),
+        "hidden": values.get("Hidden"),
+        "is_closed": values.get("IsClosed"),
+        "properties": values.get("Properties"),
+    }
+
+
+def _local_name(tag):
+    return tag.rsplit("}", 1)[-1]
+
+
+def web_part_type_name(export):
+    """
+    .NET type of a web part, from its XML export (ExportWebPart). SharePoint
+    2019 exports in two formats, depending on the web part. In the .webpart
+    format (version 3) the type is the name attribute of metaData/type: the
+    type followed, when the export gives it, by its assembly. In the older
+    .dwp format (version 2) the root has the two elements TypeName and
+    Assembly, which are joined the same way. Raises ValueError when the
+    export names no type.
+    """
+    if isinstance(export, bytes):
+        export = export.decode("utf-8", errors="replace")
+    if not isinstance(export, str) or not export.strip():
+        raise ValueError("empty export")
+    if "<!DOCTYPE" in export or "<!ENTITY" in export:
+        raise ValueError("export with a DTD, not read")
+    try:
+        root = ET.fromstring(export)
+    except ET.ParseError:
+        raise ValueError("export is not valid XML") from None
+    # Microsoft's documentation spells the .webpart namespace both with http
+    # and with https: match the local names only.
+    for element in root.iter():
+        if _local_name(element.tag) != "metaData":
+            continue
+        for child in element:
+            if _local_name(child.tag) == "type" and child.get("name"):
+                return child.get("name")
+    older = {_local_name(child.tag): (child.text or "").strip() for child in root}
+    if older.get("TypeName"):
+        return ", ".join(filter(None, (older["TypeName"], older.get("Assembly"))))
+    raise ValueError(f"no type name in the export (root: {_local_name(root.tag)})")
+
+
+def fetch_web_part_type(manager, web_part_id):
+    """
+    (type, error) of one web part: its .NET type read from the XML export of
+    the web part, or the reason there is none. One call per web part: the
+    client library sends ExportWebPart as a POST.
+    """
+    if not web_part_id:
+        return None, "web part without Id"
+    try:
+        result = manager.export_web_part(web_part_id)
+        result.execute_query()
+        return web_part_type_name(result.value), None
+    except Exception as e:
+        return None, str(e)[:300]
 
 
 def main():
@@ -132,33 +252,16 @@ def main():
                     ).get_limited_webpart_manager(
                         1
                     )  # 1 = shared view
-                    parts = (
-                        wpm.web_parts.select(
-                            ["Id", "WebPart/Title", "WebPart/TitleUrl"]
-                        )
-                        .expand(["WebPart"])
-                        .get()
-                        .execute_query()
-                    )
+                    parts, refused = read_web_parts(wpm)
+                    if refused:
+                        page["web_parts_details_errors"] = refused
                     for part in parts:
-                        wp = part.properties.get("WebPart") or {}
-                        page["web_parts"].append(
-                            {
-                                "id": part.properties.get("Id"),
-                                "title": (
-                                    wp.get("Title")
-                                    if isinstance(wp, dict)
-                                    else getattr(wp, "properties", {}).get("Title")
-                                ),
-                                "webpart_type": type(wp).__name__,
-                                "webpart_keys": (
-                                    sorted(wp.keys())
-                                    if isinstance(wp, dict)
-                                    else sorted(getattr(wp, "properties", {}).keys())
-                                ),
-                                "raw_keys": sorted(part.properties.keys()),
-                            }
-                        )
+                        web_part = describe_web_part(part)
+                        type_name, type_error = fetch_web_part_type(wpm, web_part["id"])
+                        web_part["type_name"] = type_name
+                        if type_error:
+                            web_part["type_error"] = type_error
+                        page["web_parts"].append(web_part)
                 except Exception as e:
                     page["web_parts_error"] = str(e)[:300]
             inventory["pages"].append(page)
@@ -188,11 +291,22 @@ def main():
     with_parts_errors = sum(1 for p in inventory["pages"] if p.get("web_parts_error"))
     with_history = sum(1 for p in inventory["pages"] if "history_labels" in p)
     with_history_errors = sum(1 for p in inventory["pages"] if p.get("history_error"))
+    web_parts = [w for p in inventory["pages"] for w in p["web_parts"]]
+    typed = sum(1 for w in web_parts if w.get("type_name"))
+    type_errors = sum(1 for w in web_parts if w.get("type_error"))
+    fewer_details = sum(
+        1 for p in inventory["pages"] if p.get("web_parts_details_errors")
+    )
     print(
         f"[INFO] pages: {len(inventory['pages'])}, with body: {with_content}, "
         f"with web parts: {with_parts}, web parts errors: {with_parts_errors}, "
         f"history queried: {with_history}, history errors: {with_history_errors}, "
         f"errors: {len(inventory['errors'])}"
+    )
+    print(
+        f"[INFO] web parts: {len(web_parts)}, typed: {typed}, "
+        f"type errors: {type_errors}, "
+        f"pages read with fewer details: {fewer_details}"
     )
     print(f"[INFO] written to {out_dir}")
 
