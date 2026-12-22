@@ -125,7 +125,7 @@ def main():
                             }
                         )
 
-    out_path = "errors_consolidated.csv"
+    out_path = os.sep.join([os.environ.get("SPX_OUTPUT_DIR"), "errors_consolidated.csv"])
     fieldnames = ["root", "slug", "error_category", "error_message", "source_file"]
     with open(out_path, "w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=fieldnames)
