@@ -107,6 +107,8 @@ def reads_permissions(props):
 # above "1.0", or "1.0" in a library with minor versions, may have a /versions
 # history. ContentTypeId tells a document set (0x0120D520...) from a folder.
 # Modified (UTC) tells download_files.py whether its copy is out of date.
+# Title is the item's own title, such as the title of a page in a pages
+# library: discover_custom_columns leaves it out as a standard field.
 ITEM_SELECT_FIELDS_BASE = [
     "FileLeafRef",
     "FileRef",
@@ -117,6 +119,7 @@ ITEM_SELECT_FIELDS_BASE = [
     "OData__UIVersionString",
     "ContentTypeId",
     "Modified",
+    "Title",
 ]
 
 MANY_CUSTOM_COLUMNS_WARNING_THRESHOLD = 40

@@ -1,11 +1,12 @@
 """
-Add creation / modification dates and authors to the .meta.json of every
-file of an extracted site.
+Add the title, creation / modification dates and authors to the .meta.json
+of every file of an extracted site.
 
 For each library folder under <site>/documents/, one paged query on the
 SharePoint list (title = folder name) reads, for every item:
-    Id, Created, Modified, Author (created by), Editor (modified by)
-and each .meta.json whose "ID" matches gets four keys:
+    Id, Title, Created, Modified, Author (created by), Editor (modified by)
+and each .meta.json whose "ID" matches gets five keys:
+    "Title":               the item's own title, as returned by SharePoint
     "Created", "Modified": ISO dates as returned by SharePoint (UTC)
     "Author", "Editor":    {"login_name": ..., "title": ...}
 Other keys are kept. Each file is written atomically (tmp + os.replace).
@@ -26,6 +27,7 @@ from sharepoint_client import build_context, get_config  # noqa: E402
 
 FIELDS = [
     "Id",
+    "Title",
     "Created",
     "Modified",
     "Author/Title",
@@ -48,7 +50,7 @@ def write_json_atomic(path, data):
 
 
 def library_items(ctx, title):
-    """{item Id: {Created, Modified, Author, Editor}} for one library."""
+    """{item Id: {Title, Created, Modified, Author, Editor}} for one library."""
     items = (
         ctx.web.lists.get_by_title(title)
         .items.select(FIELDS)
@@ -60,6 +62,7 @@ def library_items(ctx, title):
     for item in items:
         p = item.properties
         result[p.get("Id")] = {
+            "Title": p.get("Title"),
             "Created": p.get("Created"),
             "Modified": p.get("Modified"),
             "Author": person(p.get("Author")),

@@ -360,6 +360,37 @@ class DocumentLibraryFoldersTest(unittest.TestCase):
         self.assertIn("ContentTypeId", self.library.items.selected)
 
 
+class DocumentLibraryTitleTest(unittest.TestCase):
+    """An item's own title is read and kept in its .meta.json."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        output_dir = Path(tmp.name)
+        titled = _library_item(1, "compte-rendu.aspx", FILE_CT)
+        titled.properties["Title"] = "Compte rendu du conseil"
+        untitled = _library_item(2, "brouillon.aspx", FILE_CT)
+        untitled.properties["Title"] = None
+        self.library = FakeLibrary([titled, untitled])
+        em.extract_document_library(self.library, "Pages", str(output_dir), mock.Mock())
+        self.lib_dir = output_dir / "documents" / "Pages"
+
+    def meta(self, relative):
+        path = self.lib_dir / (relative + ".meta.json")
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    def test_the_title_is_selected(self):
+        self.assertIn("Title", self.library.items.selected)
+
+    def test_a_filled_title_is_kept(self):
+        self.assertEqual(
+            self.meta("compte-rendu.aspx")["Title"], "Compte rendu du conseil"
+        )
+
+    def test_an_empty_title_stays_empty(self):
+        self.assertIsNone(self.meta("brouillon.aspx")["Title"])
+
+
 class LibraryStateFormatTest(unittest.TestCase):
     """Libraries extracted before folders had a .meta.json are read again once."""
 
